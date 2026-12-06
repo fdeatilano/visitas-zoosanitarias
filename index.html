@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Visitas Zoosanitarias</title>
+  <meta name="theme-color" content="#4d5a32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Visitas Zoo">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="img/icon-180.png">
+  <link rel="icon" href="img/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="btn-back" aria-label="Volver" hidden>‹</button>
+    <a href="#/" class="brand"><img src="img/logo.png" alt=""><span id="top-title">Visitas Zoosanitarias</span></a>
+    <span class="spacer"></span>
+    <span id="save-state" class="save-state"></span>
+    <span id="net-state" class="net-state"></span>
+    <a href="#/settings" class="icon-btn" aria-label="Ajustes">⚙︎</a>
+  </header>
+  <main id="view"></main>
+  <input type="file" id="photo-input" accept="image/*" multiple hidden>
+  <input type="file" id="backup-input" accept="application/json,.json" hidden>
+  <input type="file" id="logo-input" accept="image/*" hidden>
+  <input type="file" id="csv-input" accept=".csv,text/csv,text/plain" hidden>
+  <div id="toast" class="toast" hidden></div>
+  <div id="overlay"></div>
+
+  <script src="lib/jspdf.umd.min.js"></script>
+  <script src="form-def.js"></script>
+  <script src="db.js"></script>
+  <script src="pdf.js"></script>
+  <script src="sync.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
