@@ -2,19 +2,33 @@
 const Sync = (() => {
   let running = false;
 
+  // Quita espacios y saltos de línea que se cuelan al pegar en el iPad.
+  function cleanUrl(u) { return String(u || '').replace(/\s+/g, ''); }
+  function validUrl(u) { return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u); }
+
   async function config() {
     return { url: await DB.getSetting('cloudUrl', ''), token: await DB.getSetting('cloudToken', '') };
   }
 
   async function call(payload) {
-    const { url, token } = await config();
+    const cfg = await config();
+    const url = cleanUrl(cfg.url), token = cfg.token;
     if (!url) throw new Error('No se ha configurado la copia en Google');
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ ...payload, token })
-    });
-    const data = await res.json();
+    if (!validUrl(url)) throw new Error('La URL no es válida: debe ser https://script.google.com/macros/s/…/exec');
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, token })
+      });
+    } catch (e) {
+      throw new Error(navigator.onLine === false ? 'Sin conexión a Internet'
+        : 'No se puede conectar con Google. Compruebe que la URL es exactamente la de la implementación (termina en /exec) y que el acceso es «Cualquier usuario».');
+    }
+    let data;
+    try { data = await res.json(); }
+    catch (e) { throw new Error(`Google ha respondido algo inesperado (código ${res.status}). Revise que la URL sea la de «Aplicación web».`); }
     if (!data.ok) throw new Error(data.error || 'Error del servidor');
     return data;
   }
@@ -151,7 +165,7 @@ const Sync = (() => {
     return { imported: n, merged };
   }
 
-  return { run, call, pending, restoreFromCloud, exportFile, importFile, summary };
+  return { run, call, pending, restoreFromCloud, exportFile, importFile, summary, cleanUrl, validUrl };
 })();
 
 /* ---------- Unión de explotaciones duplicadas (mismo REGA) ----------

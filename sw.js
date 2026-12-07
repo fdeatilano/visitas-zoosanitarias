@@ -1,6 +1,6 @@
 /* Service worker: guarda la app en el dispositivo para funcionar sin conexión.
    Al publicar cambios, incremente CACHE para que los iPad descarguen la nueva versión. */
-const CACHE = 'visitas-zoo-v7';
+const CACHE = 'visitas-zoo-v8';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'app.js', 'form-def.js', 'db.js', 'pdf.js', 'sync.js',
   'lib/jspdf.umd.min.js', 'manifest.webmanifest',

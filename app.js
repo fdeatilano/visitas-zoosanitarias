@@ -917,7 +917,7 @@ async function renderSettings() {
     <div class="card"><h2>☁︎ Copia de seguridad en Google</h2>
       <p class="muted">Se guarda automáticamente en su Google Drive (hoja de cálculo + PDF + datos completos) cuando hay conexión. Instrucciones de instalación en el README.</p>
       <div class="grid2">
-        <label class="field"><span>URL del servicio (Apps Script)</span><input data-s="cloudUrl" value="${esc(st.cloudUrl)}" placeholder="https://script.google.com/macros/s/…/exec"></label>
+        <label class="field"><span>URL del servicio (Apps Script)</span><input id="cloud-url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(st.cloudUrl)}" placeholder="https://script.google.com/macros/s/…/exec"></label>
         <label class="field"><span>Clave de acceso</span><input data-s="cloudToken" type="password" value="${esc(st.cloudToken)}"></label>
       </div>
       <p>Pendientes de copiar: <b>${pend.count}</b> · Última sincronización: ${st.lastCloudSync ? new Date(st.lastCloudSync).toLocaleString('es-ES') : 'nunca'}
@@ -940,6 +940,12 @@ async function renderSettings() {
       <p class="muted small">${storage}</p></div>`;
 
   $$('[data-s]').forEach(i => i.onchange = async () => { await DB.setSetting(i.dataset.s, i.value.trim()); toast('Guardado'); if (i.dataset.s === 'numPrefix') renderSettings(); });
+  $('#cloud-url').onchange = async e => {
+    const v = Sync.cleanUrl(e.target.value); e.target.value = v;
+    await DB.setSetting('cloudUrl', v);
+    $('#cloud-msg').textContent = !v || Sync.validUrl(v) ? '' : '⚠️ La URL no parece correcta: debe empezar por https://script.google.com/macros/s/ y terminar en /exec (sin espacios ni mayúsculas cambiadas).';
+    toast('Guardado');
+  };
   $('#dev-code').onchange = async e => {
     const v = e.target.value.trim().toUpperCase();
     if (!/^[A-Z0-9]{1,4}$/.test(v)) { toast('Use de 1 a 4 letras o cifras'); e.target.value = dev.code; return; }
