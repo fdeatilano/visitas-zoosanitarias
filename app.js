@@ -400,6 +400,49 @@ function missingItems(insp) {
 }
 const hasSignatures = insp => !!(insp.firmas?.vet?.img || insp.firmas?.titular?.img);
 
+// ---------- 5.1 / 5.2 automáticos ----------
+// Cada criterio «Deficiente» genera un punto en 5.1 y cada «Mejorable» uno en 5.2, con el epígrafe y sus
+// observaciones. El texto se actualiza solo al cambiar las observaciones, salvo que el punto se haya editado
+// a mano en el apartado 5. Si el criterio deja de ser mejorable/deficiente, el punto automático desaparece.
+const findingText = (c, obs) => `${c.text.replace(/\.$/, '')}${obs ? ': ' + obs : '.'}`;
+function syncFindings(insp) {
+  if (!insp || insp.status === 'finalizada' || hasSignatures(insp)) return false;
+  const crits = allCriteria(insp.formDef).filter(c => c.type === 'cmd');
+  const order = Object.fromEntries(crits.map((c, i) => [c.id, i]));
+  const before = JSON.stringify([insp.deficiencias, insp.mejoras, insp.findingsSkip]);
+  const photoRefs = new Set((S.photos || []).map(p => p.ref));
+  for (const [key, val] of [['deficiencias', 'D'], ['mejoras', 'M']]) {
+    let list = insp[key] ||= [];
+    // Puntos antiguos creados con el botón «Añadir a…»: se vinculan a su criterio.
+    for (const it of list) {
+      if (it.critId) continue;
+      const c = crits.find(c => { const base = c.text.replace(/\.$/, ''); return it.text === base + '.' || it.text.startsWith(base + ': '); });
+      if (c && !list.some(o => o.critId === c.id)) {
+        // Si el texto es el que generaba el botón con unas observaciones anteriores (vacías o más cortas), pasa a ser automático.
+        const base = c.text.replace(/\.$/, ''), obsNow = (insp.answers[c.id]?.obs || '').trim();
+        const old = it.text === base + '.' ? '' : it.text.slice(base.length + 2);
+        it.critId = c.id; it.edited = !obsNow.startsWith(old);
+      }
+    }
+    const skip = insp.findingsSkip ||= {};
+    for (const k of Object.keys(skip)) { const [cid, v] = k.split('|'); const a = insp.answers[cid]; if (!a || a.na || a.v !== v) delete skip[k]; }
+    const want = crits.filter(c => { const a = insp.answers[c.id]; return a && !a.na && a.v === val && !skip[c.id + '|' + val]; });
+    const wantIds = new Set(want.map(c => c.id));
+    // Quita los automáticos cuyo criterio ya no tiene esa valoración (los editados a mano o con fotos se conservan).
+    list = list.filter(it => !it.critId || wantIds.has(it.critId) || it.edited || photoRefs.has('def:' + it.id));
+    for (const c of want) {
+      const text = findingText(c, (insp.answers[c.id].obs || '').trim());
+      const it = list.find(o => o.critId === c.id);
+      if (!it) list.push({ id: uid(), critId: c.id, text });
+      else if (!it.edited) it.text = text;
+    }
+    // Orden: primero los vinculados, en el orden del formulario; después los añadidos a mano.
+    const linked = list.filter(it => it.critId).sort((a, b) => (order[a.critId] ?? 1e9) - (order[b.critId] ?? 1e9));
+    insp[key] = [...linked, ...list.filter(it => !it.critId)];
+  }
+  return JSON.stringify([insp.deficiencias, insp.mejoras, insp.findingsSkip]) !== before;
+}
+
 let saveTimer = null;
 function scheduleSave() {
   $('#save-state').textContent = 'Guardando…';
@@ -411,6 +454,7 @@ async function saveNow() {
   clearTimeout(saveTimer);
   if (!S.insp || !S.dirty) return;
   S.dirty = false;
+  syncFindings(S.insp);
   S.insp.updatedAt = Date.now();
   await DB.put('inspections', S.insp);
   $('#save-state').textContent = '✓ Guardado';
@@ -428,6 +472,7 @@ async function renderEditor(id, sec) {
     await saveNow();
     S.insp = await DB.get('inspections', id);
     S.photos = S.insp ? await DB.byIndex('photos', 'inspectionId', id) : [];
+    if (syncFindings(S.insp)) { S.dirty = true; await saveNow(); }
   }
   const insp = S.insp;
   if (!insp || insp.deleted) { S.insp = null; location.hash = '#/'; return; }
@@ -554,8 +599,8 @@ function critHtml(c, presvet) {
     <textarea class="obs" data-act="obs" data-id="${c.id}" rows="1" placeholder="Observaciones…">${esc(a.obs)}</textarea>
     <div class="photo-row">${photos.map(photoThumb).join('')}
       <button class="btn small" data-act="addphoto" data-ref="${c.id}">📷 Foto</button>
-      ${!a.na && a.v === 'D' ? `<button class="btn small bad" data-act="todef" data-id="${c.id}">＋ Añadir a deficiencias</button>` : ''}
-      ${!a.na && a.v === 'M' ? `<button class="btn small mid" data-act="tomej" data-id="${c.id}">＋ Añadir a puntos de mejora</button>` : ''}
+      ${c.type === 'cmd' && !a.na && a.v === 'D' ? `<span class="auto-note bad">↳ Se incluye en 5.1 Deficiencias</span>` : ''}
+      ${c.type === 'cmd' && !a.na && a.v === 'M' ? `<span class="auto-note mid">↳ Se incluye en 5.2 Puntos de mejora</span>` : ''}
     </div>
   </div>`;
 }
@@ -583,12 +628,6 @@ function bindCrits(body, presvet) {
     if (act === 'addphoto') el.onclick = () => pickPhotos(el.dataset.ref, () => rerender(el.dataset.ref));
     if (act === 'delphoto') el.onclick = () => deletePhoto(el.dataset.pid, () => { const p = el.closest('.crit'); if (p) rerender(p.id.slice(5)); });
     if (act === 'viewphoto') el.onclick = () => viewPhoto(el.dataset.pid);
-    if (act === 'todef' || act === 'tomej') el.onclick = () => {
-      const c = crit(id), obs = (insp.answers[id]?.obs || '').trim();
-      const text = `${c.text.replace(/\.$/, '')}${obs ? ': ' + obs : '.'}`;
-      (act === 'todef' ? insp.deficiencias : insp.mejoras).push({ id: uid(), text });
-      scheduleSave(); toast(act === 'todef' ? 'Añadido a deficiencias (apartado 5.1)' : 'Añadido a puntos de mejora (5.2)');
-    };
   });
 }
 function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.max(44, t.scrollHeight + 2) + 'px'; }
@@ -634,27 +673,47 @@ function viewPhoto(pid) {
 // ---------- 5. Hallazgos ----------
 function secHallazgos(body) {
   const insp = S.insp, def = insp.formDef;
+  if (syncFindings(insp)) scheduleSave();
   const flagged = allCriteria(def).filter(c => { const a = insp.answers[c.id]; return a && !a.na && (a.v === 'M' || a.v === 'D'); });
+  const tag = it => !it.critId ? '' : `<div class="item-tag"><a href="#/insp/${insp.id}/${allCriteria(def).find(c => c.id === it.critId)?.block || ''}">${esc(it.critId)}</a>
+    ${it.edited ? `editado a mano · <button class="linkish" data-reset="${it.id}">↻ volver al texto del criterio</button>` : 'se actualiza con las observaciones del criterio'}</div>`;
   const listHtml = (key, withPhotos, ph) => `
     <div class="items" data-list="${key}">
       ${insp[key].map((it, i) => `<div class="item"><span class="item-n">${i + 1}</span>
-        <div class="item-body"><textarea data-k="${key}" data-i="${i}" rows="2" placeholder="${ph}">${esc(it.text)}</textarea>
+        <div class="item-body">${tag(it)}<textarea data-k="${key}" data-i="${i}" rows="2" placeholder="${ph}">${esc(it.text)}</textarea>
         ${withPhotos ? `<div class="photo-row">${S.photos.filter(p => p.ref === 'def:' + it.id).map(photoThumb).join('')}<button class="btn small" data-addphoto="def:${it.id}">📷 Foto</button></div>` : ''}</div>
         <button class="icon-btn danger" data-del="${key}" data-i="${i}" aria-label="Eliminar">🗑</button></div>`).join('')}
       <button class="btn" data-add="${key}">＋ Añadir</button>
     </div>`;
   body.innerHTML = `<div class="card"><h2>${esc(def.s5Title)}</h2>
     ${flagged.length ? `<div class="flagged"><strong>Criterios valorados como mejorables o deficientes:</strong>
-      <ul>${flagged.map(c => `<li class="${insp.answers[c.id].v === 'D' ? 'bad' : 'mid'}"><a href="#/insp/${insp.id}/${c.block === 'SIGE' ? 'sige' : c.block}">${c.id}</a> ${esc(c.text)} — <b>${insp.answers[c.id].v === 'D' ? 'Deficiente' : 'Mejorable'}</b></li>`).join('')}</ul></div>` : ''}
+      <ul>${flagged.map(c => `<li class="${insp.answers[c.id].v === 'D' ? 'bad' : 'mid'}"><a href="#/insp/${insp.id}/${c.block === 'SIGE' ? 'sige' : c.block}">${c.id}</a> ${esc(c.text)} — <b>${insp.answers[c.id].v === 'D' ? 'Deficiente' : 'Mejorable'}</b>
+        ${(insp.answers[c.id].obs || '').trim() ? `<div class="flag-obs"><span>Observaciones:</span> ${esc(insp.answers[c.id].obs.trim())}</div>` : '<div class="flag-obs none">Sin observaciones</div>'}</li>`).join('')}</ul></div>` : ''}
     <h3>${esc(def.s51Title)}</h3>${listHtml('deficiencias', true, 'Describa la deficiencia…')}
     <h3>${esc(def.s52Title)}</h3>${listHtml('mejoras', false, 'Punto de mejora comprometido…')}
     <h3>${esc(def.s53Title)}</h3>
     <textarea id="recom" class="big-text" rows="8" placeholder="Recomendaciones del veterinario…">${esc(insp.recomendaciones)}</textarea></div>`;
-  $$('textarea[data-k]', body).forEach(t => { autoGrow(t); t.oninput = () => { insp[t.dataset.k][+t.dataset.i].text = t.value; autoGrow(t); scheduleSave(); }; });
+  $$('textarea[data-k]', body).forEach(t => {
+    autoGrow(t);
+    t.oninput = () => { const it = insp[t.dataset.k][+t.dataset.i]; it.text = t.value; autoGrow(t); scheduleSave(); };
+    // Al editar a mano un punto automático, deja de sobrescribirse con las observaciones del criterio.
+    t.onchange = () => {
+      const it = insp[t.dataset.k][+t.dataset.i]; if (!it.critId || it.edited) return;
+      it.edited = true; scheduleSave();
+      const tg = t.previousElementSibling; // se actualiza la etiqueta sin redibujar, para no perder el foco
+      if (tg?.classList.contains('item-tag')) { const x = document.createElement('div'); x.innerHTML = tag(it); tg.replaceWith(x.firstElementChild); bindReset(); }
+    };
+  });
+  const bindReset = () => $$('[data-reset]', body).forEach(b => b.onclick = () => {
+    const it = [...insp.deficiencias, ...insp.mejoras].find(x => x.id === b.dataset.reset); if (!it) return;
+    it.edited = false; syncFindings(insp); scheduleSave(); secHallazgos(body);
+  });
+  bindReset();
   $$('[data-add]', body).forEach(b => b.onclick = () => { insp[b.dataset.add].push({ id: uid(), text: '' }); scheduleSave(); secHallazgos(body); const ts = $$(`textarea[data-k=${b.dataset.add}]`, body); ts[ts.length - 1]?.focus(); });
   $$('[data-del]', body).forEach(b => b.onclick = async () => {
     const list = insp[b.dataset.del], it = list[+b.dataset.i];
-    if (it.text.trim() && !confirm('¿Eliminar este elemento?')) return;
+    if (it.text.trim() && !confirm(it.critId ? `¿Eliminar este punto?\n\nSe generó porque el criterio ${it.critId} está valorado como ${b.dataset.del === 'deficiencias' ? 'deficiente' : 'mejorable'}. No volverá a añadirse mientras mantenga esa valoración.` : '¿Eliminar este elemento?')) return;
+    if (it.critId) (insp.findingsSkip ||= {})[it.critId + '|' + (b.dataset.del === 'deficiencias' ? 'D' : 'M')] = true;
     for (const p of S.photos.filter(p => p.ref === 'def:' + it.id)) await DB.del('photos', p.id);
     S.photos = S.photos.filter(p => p.ref !== 'def:' + it.id);
     list.splice(+b.dataset.i, 1); scheduleSave(); secHallazgos(body);
